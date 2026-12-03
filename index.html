@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Chilli Legends stats</title>
+<style>
+  :root { --bg:#f6f3ee; --card:#fff; --ink:#1d1a19; --muted:#6b6560; --line:#e4ded7; --red:#d8002f; --tint:#fde8ec; --ok:#1c7a46; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161313; --card:#221e1e; --ink:#f3eeea; --muted:#a39b94; --line:#352f2f; --red:#ff4d6d; --tint:#3a1d24; --ok:#4cc38a; --bad:#ff7b72; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  h1 { font-size:22px; margin:0; } h2 { font-size:15px; margin:4px 0 0; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; overflow-x:auto; }
+  .row { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  button, input { font:inherit; border-radius:10px; border:1px solid var(--line); padding:10px 14px; background:var(--card); color:var(--ink); }
+  button { cursor:pointer; } button.primary { background:var(--red); border-color:var(--red); color:#fff; font-weight:600; }
+  button.tab { flex:1; } button.tab[aria-selected=true] { background:var(--tint); border-color:var(--red); font-weight:600; }
+  table { border-collapse:collapse; width:100%; font-size:14px; white-space:nowrap; }
+  th, td { padding:6px 8px; text-align:right; border-bottom:1px solid var(--line); } th:first-child, td:first-child { text-align:left; position:sticky; left:0; background:var(--card); }
+  th { color:var(--muted); font-weight:600; cursor:pointer; user-select:none; } tr:last-child td { border-bottom:0; }
+  .tag { display:inline-block; min-width:26px; text-align:center; font-size:11px; font-weight:700; color:var(--muted); border:1px solid var(--line); border-radius:6px; margin-left:6px; padding:0 4px; }
+  .win { color:var(--ok); font-weight:700; } .loss { color:var(--bad); font-weight:700; }
+  .game { cursor:pointer; } .game:hover { border-color:var(--red); }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; } .grid div { border:1px solid var(--line); border-radius:8px; padding:8px 4px; text-align:center; font-size:12px; color:var(--muted); }
+  .grid b { display:block; font-size:22px; color:var(--ink); } .grid .hit { background:var(--tint); border-color:var(--red); }
+  .muted { color:var(--muted); font-size:14px; } .err { color:var(--bad); }
+  .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; } .tile { border:1px solid var(--line); border-radius:10px; padding:8px 4px; text-align:center; font-size:12px; color:var(--muted); }
+  .tile b { display:block; font-size:22px; color:var(--ink); } .names { display:flex; flex-wrap:wrap; gap:8px; } a.who { color:inherit; text-decoration:underline; text-decoration-color:var(--line); cursor:pointer; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+// Filled in when the team's database exists. Both values are safe to publish: the key is meant to be public,
+// and the stats only come back with the team code.
+const API_URL = 'https://bwzjjmhbgulfomxuntzu.supabase.co';
+const API_KEY = 'sb_publishable_kzip_0f-bXKD-rKhyGxDqg_mJRHAWNq';
+
+const app = document.getElementById('app');
+const h = (tag, props = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') el.className = v; else if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else if (v != null) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+};
+const POS = { handler: 'H', cutter: 'C', hybrid: 'Hyb' };
+const ZONES = [['deep_l','deep_c','deep_r'],['mid_l','mid_c','mid_r'],['short_l','short_c','short_r']];
+const DEPTH = ['Deep','Middle','Short']; const SIDE = ['left','centre','right'];
+const clock = (s) => (s == null ? '–' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`);
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) : '');
+
+let games = [];
+let view = { tab: 'season', game: null, player: null, sort: 'goals' };
+
+async function load(code) {
+  const res = await fetch(`${API_URL}/rest/v1/rpc/list_game_reports`, {
+    method: 'POST', headers: { apikey: API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ team_code: code }),
+  });
+  if (!res.ok) throw new Error(res.status === 400 || res.status === 401 || res.status === 403 ? 'That code isn’t right.' : 'Couldn’t reach the stats. Try again.');
+  return (await res.json()).map((r) => r.report);
+}
+
+function gate(message) {
+  if (API_URL.startsWith('__')) { app.replaceChildren(h('div', { class: 'card' }, 'This page isn’t connected to the team database yet.')); return; }
+  const input = h('input', { type: 'password', placeholder: 'Team code', autocomplete: 'current-password', 'aria-label': 'Team code' });
+  const go = async () => {
+    try { games = await load(input.value.trim()); localStorage.setItem('teamCode', input.value.trim()); render(); }
+    catch (e) { gate(e.message); }
+  };
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && go());
+  app.replaceChildren(h('h1', {}, 'Chilli Legends stats'), h('div', { class: 'card', style: 'display:grid;gap:10px' }, h('div', {}, 'Enter the team code from the team chat.'), input, message && h('div', { class: 'err' }, message), h('button', { class: 'primary', onclick: go }, 'See the stats')));
+  input.focus();
+}
+
+const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '–');
+const finals = () => games.filter((g) => g.status === 'final');
+
+// One player's numbers across every finished game. Passes and catches are only counted in Advanced games;
+// drops, throwaways and Ds in Normal and Advanced games.
+function totals(name) {
+  const t = { name, position: null, games: 0, points: 0, minutes: 0, goals: 0, assists: 0, ds: 0, drops: 0, throwaways: 0, stalls: 0, pulls: 0, plusMinus: 0, completions: 0, catches: 0, fullGames: 0, zones: {} };
+  for (const g of finals()) {
+    const p = g.players.find((x) => x.name === name);
+    if (!p || !p.points) continue;
+    t.position = p.position || t.position; t.games += 1; t.points += p.points; t.minutes += p.minutes; t.goals += p.goals; t.assists += p.assists;
+    t.ds += p.blocks + p.intercepts; t.drops += p.drops; t.throwaways += p.throwaways; t.stalls += p.stalls; t.pulls += p.pulls; t.plusMinus += p.plusMinus;
+    if (g.mode === 'full') { t.completions += p.completions; t.catches += p.catches; t.fullGames += 1; }
+    for (const [z, n] of Object.entries(p.pullZones || {})) t.zones[z] = (t.zones[z] || 0) + n;
+  }
+  return t;
+}
+const allNames = () => [...new Set(finals().flatMap((g) => g.players.filter((p) => p.points > 0).map((p) => p.name)))].sort();
+
+function season() {
+  const rows = allNames().map(totals).sort((a, b) => (b[view.sort] ?? 0) - (a[view.sort] ?? 0) || a.name.localeCompare(b.name));
+  const won = finals().filter((g) => g.us.score > g.them.score).length, lost = finals().filter((g) => g.us.score < g.them.score).length;
+  const full = finals().filter((g) => g.mode === 'full').length;
+  const cols = [['games','GP'],['points','Pts'],['minutes','Min'],['goals','G'],['assists','A'],['completions','Pass'],['catches','Catch'],['drops','Drop'],['throwaways','TA'],['ds','D'],['pulls','Pull'],['plusMinus','+/-']];
+  return [
+    h('div', { class: 'card row' }, h('div', {}, h('b', {}, `${won}–${lost}`), ' this season'), h('div', { class: 'muted' }, `${finals().reduce((a, g) => a + g.us.score, 0)} scored · ${finals().reduce((a, g) => a + g.them.score, 0)} against`)),
+    h('div', { class: 'card' }, rows.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Player'), cols.map(([k, l]) => h('th', { onclick: () => { view.sort = k; render(); }, style: view.sort === k ? 'color:var(--red)' : '' }, l)))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, h('a', { class: 'who', onclick: () => { view.player = r.name; render(); } }, r.name), POS[r.position] && h('span', { class: 'tag' }, POS[r.position])), cols.map(([k]) => h('td', {}, k === 'minutes' ? Math.round(r[k]) : r[k])))))) : h('div', { class: 'muted' }, 'No finished games yet.')),
+    h('div', { class: 'muted' }, `Tap your name to see just you. Tap a heading to sort. Pass and Catch count only Advanced games (${full} of ${finals().length}); Drop, TA (throwaways) and D (Ds and intercepts) count Normal and Advanced games.`),
+  ];
+}
+
+function tile(label, value) { return h('div', { class: 'tile' }, h('b', {}, value), label); }
+
+function player(name) {
+  const t = totals(name);
+  const mine = finals().map((g) => ({ g, p: g.players.find((x) => x.name === name) })).filter((x) => x.p && x.p.points > 0);
+  const count = (map, k) => { if (k) map[k] = (map[k] || 0) + 1; };
+  const goalsTo = {}, goalsFrom = {}, throwsTo = {}, catchesFrom = {};
+  for (const { g } of mine) {
+    for (const pt of g.points) if (pt.scoredBy === 'us') { if (pt.assist === name) count(goalsTo, pt.scorer); if (pt.scorer === name) count(goalsFrom, pt.assist); }
+    for (const pr of g.pairs || []) { if (pr.from === name) throwsTo[pr.to] = (throwsTo[pr.to] || 0) + pr.count; if (pr.to === name) catchesFrom[pr.from] = (catchesFrom[pr.from] || 0) + pr.count; }
+  }
+  const top = (map) => Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, c]) => `${n} ×${c}`).join(', ') || '–';
+  const z = t.zones, cell = (k, label) => h('div', { class: z[k] ? 'hit' : '' }, h('b', {}, z[k] || 0), label);
+  const isMe = localStorage.getItem('chilliMe') === name;
+  const cols = [['points','Pts'],['minutes','Min'],['goals','G'],['assists','A'],['completions','Pass'],['catches','Catch'],['drops','Drop'],['throwaways','TA'],['plusMinus','+/-']];
+  return [
+    view.player ? h('button', { onclick: () => { view.player = null; render(); } }, '← Back') : null,
+    h('div', { class: 'card row' }, h('h1', {}, name, POS[t.position] && h('span', { class: 'tag' }, POS[t.position])), isMe ? h('button', { onclick: () => { localStorage.removeItem('chilliMe'); view.tab = 'me'; view.player = null; render(); } }, 'Not me') : h('button', { class: 'primary', onclick: () => { localStorage.setItem('chilliMe', name); render(); } }, 'This is me')),
+    t.games ? h('div', { class: 'tiles' }, tile('Games', t.games), tile('Points played', t.points), tile('Minutes', Math.round(t.minutes)), tile('Goals', t.goals), tile('Assists', t.assists), tile('Ds + intercepts', t.ds), tile('Drops', t.drops), tile('Throwaways', t.throwaways), tile('Pulls', t.pulls)) : h('div', { class: 'card muted' }, 'No games played yet.'),
+    h('h2', {}, 'Passing'),
+    t.fullGames ? h('div', { class: 'card', style: 'display:grid;gap:8px' }, h('div', { class: 'tiles' }, tile('Completed passes', t.completions), tile('Catches', t.catches), tile('Throw completion', pct(t.completions, t.completions + t.throwaways + t.stalls)), tile('Catch rate', pct(t.catches, t.catches + t.drops))), h('div', { class: 'muted' }, `Counted over ${t.fullGames} Advanced game${t.fullGames === 1 ? '' : 's'}. Throw completion = completed passes ÷ (completed + throwaways + stalls). Catch rate = catches ÷ (catches + drops).`)) : h('div', { class: 'card muted' }, 'Passes are only counted in games scored in Advanced mode. None yet.'),
+    h('h2', {}, 'Who you play with'),
+    h('div', { class: 'card', style: 'display:grid;gap:6px' }, h('div', {}, h('b', {}, 'You threw to: '), top(throwsTo)), h('div', {}, h('b', {}, 'You caught from: '), top(catchesFrom)), h('div', {}, h('b', {}, 'You assisted: '), top(goalsTo)), h('div', {}, h('b', {}, 'You scored from: '), top(goalsFrom))),
+    h('h2', {}, 'Game by game'),
+    h('div', { class: 'card' }, mine.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Game'), h('th', {}, ''), cols.map(([, l]) => h('th', {}, l)))), h('tbody', {}, mine.map(({ g, p }) => h('tr', { class: 'game', onclick: () => { view.player = null; view.game = g.gameId; render(); } }, h('td', {}, g.slot ? `${g.slot} · ${g.them.name}` : g.them.name), h('td', { class: g.us.score > g.them.score ? 'win' : g.us.score < g.them.score ? 'loss' : '' }, `${g.us.score}–${g.them.score}`), cols.map(([k]) => h('td', {}, k === 'completions' || k === 'catches' ? (g.mode === 'full' ? p[k] : '–') : p[k])))))) : h('div', { class: 'muted' }, 'Nothing yet.')),
+    t.pulls ? [h('h2', {}, 'Where your pulls landed'), h('div', { class: 'card', style: 'display:grid;gap:6px' }, h('div', { class: 'grid' }, ZONES.flatMap((r, i) => r.map((k, j) => cell(k, `${DEPTH[i]} ${SIDE[j]}`)))), h('div', { class: 'grid', style: 'grid-template-columns:1fr 1fr' }, cell('out', 'Out of bounds'), cell('brick', 'Brick')))] : null,
+  ];
+}
+
+function chooser() {
+  return [h('div', { class: 'card', style: 'display:grid;gap:10px' }, h('b', {}, 'Who are you?'), h('div', { class: 'muted' }, 'Pick your name and this phone will remember it.'),
+    h('div', { class: 'names' }, allNames().map((n) => h('button', { onclick: () => { localStorage.setItem('chilliMe', n); render(); } }, n))), !allNames().length && h('div', { class: 'muted' }, 'No finished games yet.'))];
+}
+
+function list() {
+  if (!games.length) return [h('div', { class: 'card muted' }, 'No games yet.')];
+  return [...games].reverse().map((g) => {
+    const res = g.status !== 'final' ? 'Live' : g.us.score > g.them.score ? 'Won' : g.us.score < g.them.score ? 'Lost' : 'Draw';
+    return h('div', { class: 'card game row', role: 'button', tabindex: 0, onclick: () => { view.game = g.gameId; render(); } },
+      h('div', {}, h('b', {}, `${g.slot ? `Game ${g.slot} · ` : ''}vs ${g.them.name}`), h('div', { class: 'muted' }, [day(g.playedAt), g.field].filter(Boolean).join(' · '))),
+      h('div', { class: res === 'Won' ? 'win' : res === 'Lost' ? 'loss' : '' }, `${res} ${g.us.score}–${g.them.score}`));
+  });
+}
+
+function detail(g) {
+  const T = g.teams, row = (label, a, b) => h('tr', {}, h('td', {}, label), h('td', {}, a), h('td', {}, b));
+  const z = g.pullZones || {};
+  const cell = (k, label) => h('div', { class: z[k] ? 'hit' : '' }, h('b', {}, z[k] || 0), label);
+  const pcols = [['points','Pts'],['minutes','Min'],['goals','G'],['assists','A'],['intercepts','Int'],['blocks','D'],['drops','Drop'],['throwaways','TA'],['pulls','Pull'],['plusMinus','+/-']];
+  return [
+    h('button', { onclick: () => { view.game = null; render(); } }, '← All games'),
+    h('div', { class: 'card' }, h('div', { class: 'row' }, h('h1', {}, `${g.us.name} ${g.us.score}–${g.them.score} ${g.them.name}`), h('span', { class: 'muted' }, g.status === 'final' ? 'Final' : 'Live')), h('div', { class: 'muted' }, [day(g.playedAt), g.field, `Tracked: ${g.mode === 'full' ? 'Advanced' : g.mode === 'standard' ? 'Normal' : 'Basic'}`].filter(Boolean).join(' · '))),
+    h('h2', {}, 'Team'),
+    h('div', { class: 'card' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, g.us.name), h('th', {}, g.them.name))), h('tbody', {},
+      row('Holds', `${T[0].holds}/${T[0].oPoints}`, `${T[1].holds}/${T[1].oPoints}`), row('Breaks', T[0].breaks, T[1].breaks), row('Clean holds', T[0].cleanHolds, T[1].cleanHolds),
+      row('Turnovers', T[0].turnovers, T[1].turnovers), row('Ds + intercepts', T[0].blocks + T[0].intercepts, T[1].blocks + T[1].intercepts), row('Timeouts', T[0].timeouts, T[1].timeouts)))),
+    h('h2', {}, 'Players'),
+    h('div', { class: 'card' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Player'), pcols.map(([, l]) => h('th', {}, l)))),
+      h('tbody', {}, [...g.players].sort((a, b) => b.points - a.points || a.name.localeCompare(b.name)).map((p) => h('tr', { style: p.points ? '' : 'opacity:.5' }, h('td', {}, p.name, POS[p.position] && h('span', { class: 'tag' }, POS[p.position])), pcols.map(([k]) => h('td', {}, p[k]))))))),
+    h('h2', {}, 'Where our pulls landed'),
+    h('div', { class: 'card', style: 'display:grid;gap:6px' }, h('div', { class: 'muted' }, 'Far end zone at the top, pull line at the bottom.'),
+      h('div', { class: 'grid' }, ZONES.flatMap((r, i) => r.map((k, j) => cell(k, `${DEPTH[i]} ${SIDE[j]}`)))), h('div', { class: 'grid', style: 'grid-template-columns:1fr 1fr' }, cell('out', 'Out of bounds'), cell('brick', 'Brick'))),
+    h('h2', {}, 'Point by point'),
+    h('div', { class: 'card' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Score'), h('th', {}, 'Goal'), h('th', {}, 'Time'))), h('tbody', {},
+      g.points.filter((p) => p.scoredBy).map((p) => h('tr', {}, h('td', {}, p.n), h('td', {}, `${p.us}–${p.them}`), h('td', { style: 'text-align:left' }, p.scoredBy === 'us' ? [p.scorer || 'Chilli', p.assist ? ` from ${p.assist}` : ''] : `${g.them.name}`), h('td', {}, clock(p.seconds))))))),
+    h('h2', {}, 'Pace'),
+    h('div', { class: 'card' }, h('table', {}, h('tbody', {}, row('Average point', clock(g.pace.avgPointSeconds), ''), row('Average time between points', clock(g.pace.avgGapSeconds), ''), row('Longest time between points', clock(g.pace.longestGapSeconds), ''),
+      row('Timeouts', g.pace.timeouts.length ? g.pace.timeouts.map((t) => `${t.team === 'us' ? g.us.name : g.them.name} p${t.point}${t.minute != null ? ` (${t.minute} min)` : ''}`).join(', ') : 'None', '')))),
+  ];
+}
+
+function render() {
+  const g = view.game && games.find((x) => x.gameId === view.game);
+  const me = localStorage.getItem('chilliMe');
+  const tabs = h('div', { class: 'row', role: 'tablist' }, [['season', 'Season'], ['games', 'Games'], ['me', me || 'Me']].map(([t, label]) => h('button', { class: 'tab', role: 'tab', 'aria-selected': String(view.tab === t), onclick: () => { view.tab = t; view.game = null; view.player = null; render(); } }, label)));
+  let body;
+  if (g) body = [h('button', { onclick: () => { view.game = null; render(); } }, '← Back'), detail(g).slice(1)];
+  else if (view.player) body = player(view.player);
+  else body = [tabs, view.tab === 'season' ? season() : view.tab === 'games' ? list() : me ? player(me) : chooser()];
+  app.replaceChildren(...[h('h1', {}, 'Chilli Legends stats'), body].flat(Infinity).filter(Boolean));
+}
+
+const saved = localStorage.getItem('teamCode');
+if (saved && !API_URL.startsWith('__')) load(saved).then((g) => { games = g; render(); }).catch((e) => gate(e.message)); else gate();
+</script>
+</body>
+</html>
