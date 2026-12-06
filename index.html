@@ -82,13 +82,13 @@ const finals = () => games.filter((g) => g.status === 'final');
 // One player's numbers across every finished game. Passes and catches are only counted in Advanced games;
 // drops, throwaways and Ds in Normal and Advanced games.
 function totals(name) {
-  const t = { name, position: null, games: 0, points: 0, minutes: 0, goals: 0, assists: 0, ds: 0, drops: 0, throwaways: 0, stalls: 0, pulls: 0, plusMinus: 0, completions: 0, catches: 0, fullGames: 0, zones: {} };
+  const t = { name, position: null, games: 0, points: 0, minutes: 0, goals: 0, assists: 0, ds: 0, drops: 0, throwaways: 0, stalls: 0, pulls: 0, plusMinus: 0, completions: 0, catches: 0, pickups: 0, fullGames: 0, zones: {} };
   for (const g of finals()) {
     const p = g.players.find((x) => x.name === name);
     if (!p || !p.points) continue;
     t.position = p.position || t.position; t.games += 1; t.points += p.points; t.minutes += p.minutes; t.goals += p.goals; t.assists += p.assists;
     t.ds += p.blocks + p.intercepts; t.drops += p.drops; t.throwaways += p.throwaways; t.stalls += p.stalls; t.pulls += p.pulls; t.plusMinus += p.plusMinus;
-    if (g.mode === 'full') { t.completions += p.completions; t.catches += p.catches; t.fullGames += 1; }
+    if (g.mode === 'full') { t.completions += p.completions; t.catches += p.catches; t.pickups += p.pickups || 0; t.fullGames += 1; }
     for (const [z, n] of Object.entries(p.pullZones || {})) t.zones[z] = (t.zones[z] || 0) + n;
   }
   return t;
@@ -128,7 +128,7 @@ function player(name) {
     h('div', { class: 'card row' }, h('h1', {}, name, POS[t.position] && h('span', { class: 'tag' }, POS[t.position])), isMe ? h('button', { onclick: () => { localStorage.removeItem('chilliMe'); view.tab = 'me'; view.player = null; render(); } }, 'Not me') : h('button', { class: 'primary', onclick: () => { localStorage.setItem('chilliMe', name); render(); } }, 'This is me')),
     t.games ? h('div', { class: 'tiles' }, tile('Games', t.games), tile('Points played', t.points), tile('Minutes', Math.round(t.minutes)), tile('Goals', t.goals), tile('Assists', t.assists), tile('Ds + intercepts', t.ds), tile('Drops', t.drops), tile('Throwaways', t.throwaways), tile('Pulls', t.pulls)) : h('div', { class: 'card muted' }, 'No games played yet.'),
     h('h2', {}, 'Passing'),
-    t.fullGames ? h('div', { class: 'card', style: 'display:grid;gap:8px' }, h('div', { class: 'tiles' }, tile('Completed passes', t.completions), tile('Catches', t.catches), tile('Throw completion', pct(t.completions, t.completions + t.throwaways + t.stalls)), tile('Catch rate', pct(t.catches, t.catches + t.drops))), h('div', { class: 'muted' }, `Counted over ${t.fullGames} Advanced game${t.fullGames === 1 ? '' : 's'}. Throw completion = completed passes ÷ (completed + throwaways + stalls). Catch rate = catches ÷ (catches + drops).`)) : h('div', { class: 'card muted' }, 'Passes are only counted in games scored in Advanced mode. None yet.'),
+    t.fullGames ? h('div', { class: 'card', style: 'display:grid;gap:8px' }, h('div', { class: 'tiles' }, tile('Completed passes', t.completions), tile('Catches', t.catches), tile('Pickups', t.pickups), tile('Throw completion', pct(t.completions, t.completions + t.throwaways + t.stalls)), tile('Catch rate', pct(t.catches, t.catches + t.drops))), h('div', { class: 'muted' }, `Counted over ${t.fullGames} Advanced game${t.fullGames === 1 ? '' : 's'}. Throw completion = completed passes ÷ (completed + throwaways + stalls). Catch rate = catches ÷ (catches + drops). A pickup is grabbing the disc after a pull, turnover or D; it is not a catch, because nobody threw it to you.`)) : h('div', { class: 'card muted' }, 'Passes are only counted in games scored in Advanced mode. None yet.'),
     h('h2', {}, 'Who you play with'),
     h('div', { class: 'card', style: 'display:grid;gap:6px' }, h('div', {}, h('b', {}, 'You threw to: '), top(throwsTo)), h('div', {}, h('b', {}, 'You caught from: '), top(catchesFrom)), h('div', {}, h('b', {}, 'You assisted: '), top(goalsTo)), h('div', {}, h('b', {}, 'You scored from: '), top(goalsFrom))),
     h('h2', {}, 'Game by game'),
